@@ -1,0 +1,332 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TMFX Signal Engine</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#08111f;color:#e9f0f7;font:14px Arial,sans-serif}
+.wrap{max-width:1200px;margin:auto;padding:18px}.top{display:flex;justify-content:space-between;gap:12px;align-items:center;margin-bottom:16px}
+h1{margin:0;font-size:22px}.muted{color:#8fa1b5}.card{background:#0d1929;border:1px solid #20324a;border-radius:12px;padding:16px;margin-bottom:14px}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.field label{display:block;color:#8fa1b5;font-size:11px;margin-bottom:5px}
+input,select{width:100%;padding:11px;background:#07101c;border:1px solid #29415e;border-radius:8px;color:#fff}
+.currency{position:relative}.suggestions{position:absolute;z-index:5;left:0;right:0;background:#091523;border:1px solid #29415e;border-radius:8px;max-height:210px;overflow:auto;display:none}
+.suggestions div{padding:9px 11px;cursor:pointer}.suggestions div:hover{background:#18304a}
+.signal{font-size:25px;font-weight:bold;margin:8px 0}.buy{color:#6ee7a2}.sell{color:#ff7f86}.wait{color:#ffd166}
+.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}.metric{padding:12px;background:#081321;border-radius:8px}.metric b{display:block;font-size:17px;margin-top:5px}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px;border-bottom:1px solid #1c2b3e}th{color:#8fa1b5;font-size:11px}
+.note{line-height:1.55;color:#b9c6d4}.tag{display:inline-block;padding:4px 8px;border-radius:20px;background:#17263a;margin:2px;font-size:11px}
+@media(max-width:800px){.grid,.metrics{grid-template-columns:repeat(2,1fr)}}@media(max-width:520px){.grid,.metrics{grid-template-columns:1fr}}
+
+.tvchart{height:300px;margin-top:10px;border:1px solid #263b55;border-radius:8px;position:relative;overflow:hidden;background:#07101b}
+.tvgrid{position:absolute;inset:0;background-image:linear-gradient(#183047 1px,transparent 1px),linear-gradient(90deg,#183047 1px,transparent 1px);background-size:10% 20%;opacity:.7}
+.zone{position:absolute;left:0;right:0;height:20px;border-top:1px solid #34506b;font-size:10px;padding:3px 7px;color:#8fa1b5}
+.z1{bottom:10%}.z2{bottom:25%}.z3{bottom:40%}.z4{bottom:55%}.z5{bottom:70%}
+.rline{position:absolute;left:0;right:0;border-top:2px solid;transition:top .2s}.r30{border-top-color:#f4c95d}.r800{border-top-color:#79a7ff;border-top-style:dashed}
+.axis{position:absolute;right:5px;color:#71849a;font-size:10px}.a0{bottom:2px}.a20{bottom:20%}.a40{bottom:40%}.a60{bottom:60%}.a80{bottom:80%}.a100{top:2px}
+.chartlabel{position:absolute;left:9px;top:8px;color:#9fb1c4;font-size:11px}
+.chartread{display:flex;gap:18px;flex-wrap:wrap;margin-top:8px;color:#aab9c8}
+.osma .zero{position:absolute;left:0;right:0;top:50%;border-top:1px dashed #50667d}
+.bars{position:absolute;inset:10% 2% 10%;display:flex;align-items:center;gap:2px}
+.bar{width:3%;max-width:9px;background:#6ee7a2;border-radius:1px}
+.bar.neg{background:#ff7f86;align-self:flex-end}
+</style>
+
+<style id="tmfx-surface-hide">
+/* INTERNAL ENGINE DATA — retained for the logic, not displayed on the surface */
+#l2Status { display:none !important; }
+#hi, #lo { display:none !important; }
+#hi, #lo { visibility:hidden !important; }
+#hi, #lo { height:0 !important; margin:0 !important; padding:0 !important; }
+
+/* Trading Map and every section below it are internal/diagnostic only. */
+.tmfx-internal-below-map { display:none !important; }
+</style>
+
+
+<style id="tmfx-entry-style">
+#tmfxEntryGate{position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;background:#050b14;padding:20px}
+.tmfx-entry-card{width:min(430px,100%);padding:30px;border:1px solid #263b55;border-radius:18px;background:#081321;box-shadow:0 20px 70px rgba(0,0,0,.45)}
+.tmfx-entry-brand{text-align:center;font-size:28px;font-weight:800;letter-spacing:1px;margin-bottom:7px}
+.tmfx-entry-sub{text-align:center;opacity:.65;margin-bottom:25px}
+.tmfx-entry-field{margin-bottom:16px}
+.tmfx-entry-field label{display:block;font-size:12px;font-weight:800;letter-spacing:.8px;margin-bottom:7px;opacity:.8}
+.tmfx-entry-field input{width:100%;box-sizing:border-box;padding:14px 13px;border-radius:10px;border:1px solid #304966;background:#050c16;color:#fff;outline:none}
+.tmfx-entry-field input:focus{border-color:#5c8fc5}
+#tmfxEnterBtn{width:100%;padding:14px;border:0;border-radius:10px;cursor:pointer;font-weight:800;margin-top:4px}
+#tmfxEntryError{min-height:18px;margin-top:12px;text-align:center;color:#ff7d7d;font-size:13px}
+#tmfxApp{display:none}
+</style>
+
+</head>
+
+<!-- TMFX SURFACE CONTRACT:
+     Hidden: L2, H, L, Trading Map and everything below it.
+     Surface names: RSI30=R1, RSI800=R2, OSMA12=O12, OSMA36=O36.
+     Internal engine remains active and synchronized.
+-->
+
+
+<div id="tmfxEntryGate">
+  <div class="tmfx-entry-card">
+    <div class="tmfx-entry-brand">TMFX_SIGNAL</div>
+    <div class="tmfx-entry-sub">Enter your market and trading timeframe</div>
+
+    <div class="tmfx-entry-field">
+      <label for="tmfxUserId">USER ID</label>
+      <input id="tmfxUserId" type="text" autocomplete="off"
+             placeholder="Currency pair — e.g. EURUSD">
+    </div>
+
+    <div class="tmfx-entry-field">
+      <label for="tmfxPassword">PASSWORD</label>
+      <input id="tmfxPassword" type="text" autocomplete="off"
+             placeholder="Timeframe — e.g. 15min">
+    </div>
+
+    <button id="tmfxEnterBtn" type="button">ENTER TMFX_SIGNAL</button>
+    <div id="tmfxEntryError"></div>
+  </div>
+</div>
+
+<body>
+<div class="wrap">
+<div class="top"><div><h1>TMFX SIGNAL ENGINE</h1><div class="muted">Currency-by-currency • no API • configured price map</div></div><span class="tag">MAGIC ROOM HIDDEN</span></div>
+
+<div class="card">
+<div class="grid">
+<div class="field currency"><label>CURRENCY PAIR</label><input id="pair" autocomplete="off" placeholder="Type or select EURUSD"><div id="suggestions" class="suggestions"></div></div>
+<div class="field"><label>ANALYSIS TIMEFRAME</label><select id="analysis"><option>15MIN</option><option>1HR</option><option>30MIN</option><option>5MIN</option><option>1MIN</option></select></div>
+<div class="field"><label>EXECUTION TIMEFRAME</label><select id="execution"><option>1MIN</option><option>5MIN</option><option>15MIN</option><option>30MIN</option><option>1HR</option></select></div>
+<div class="field"><label>ROOF / FLOOR</label><select id="rf"><option>ROOF</option><option>FLOOR</option><option>NOT YET</option></select></div>
+</div>
+</div>
+
+<div class="card">
+<div class="grid">
+<div class="field"><label>R1 VALUE</label><input id="r30" type="number" step="0.01" value="50"></div>
+<div class="field"><label>R2 VALUE</label><input id="r800" type="number" step="0.01" value="50"></div>
+<div class="field"><label>R1 STATE</label><select id="rstate"><option>PEAKED</option><option>TROUGHED</option><option>NOT YET</option></select></div>
+<div class="field"><label>RSI ZONE</label><select id="zone"><option>ZONE 1</option><option>ZONE 2</option><option>ZONE 3</option><option>ZONE 4</option><option>ZONE 5</option></select></div>
+</div>
+<div class="grid" style="margin-top:10px">
+<div class="field"><label>O12</label><select id="o12"><option>PEAKED</option><option>TROUGHED</option><option>STARTING</option><option>ACTIVE</option><option>NOT YET</option></select></div>
+<div class="field"><label>O36</label><select id="o36"><option>PEAKED</option><option>TROUGHED</option><option>STARTING</option><option>ACTIVE</option><option>NOT YET</option></select></div>
+<div class="field"><label>PROPELLER TIMEFRAME</label><select id="prop"><option>15MIN</option><option>1HR</option><option>4HR</option><option>DAILY</option><option>WEEKLY</option></select></div>
+<div class="field"><label>DOUBLE-EDGE SWORD</label><select id="double"><option>YES</option><option>NO</option></select></div>
+</div>
+</div>
+
+<div class="card">
+<div class="muted">FINAL SIGNAL</div><div id="signal" class="signal wait">SELECT A CURRENCY</div>
+<div id="opportunity" class="tag">OPPORTUNITY: WAIT</div>
+<div class="metrics">
+<div class="metric tmfx-internal">HIGH<b id="hi">—</b></div><div class="metric tmfx-internal">LOW<b id="lo">—</b></div>
+<div class="metric">MOMENTUM<b id="mom">—</b></div><div class="metric">PRICE MAP<b id="map">—</b></div>
+</div>
+<p id="explain" class="note"></p>
+</div>
+
+
+<div class="card">
+<h3>TradingView Chart 1 — RSI MAP</h3>
+<div class="muted" id="tvPair1">EURUSD • 15MIN</div>
+<div class="tvchart" id="rsiChart">
+  <div class="tvgrid"></div>
+  <div class="zone z1">ZONE 1</div><div class="zone z2">ZONE 2</div><div class="zone z3">ZONE 3</div><div class="zone z4">ZONE 4</div><div class="zone z5">ZONE 5</div>
+  <div class="rline r800" id="line800"></div><div class="rline r30" id="line30"></div>
+  <div class="axis a0">0</div><div class="axis a20">20</div><div class="axis a40">40</div><div class="axis a60">60</div><div class="axis a80">80</div><div class="axis a100">100</div>
+  <div class="chartlabel">R1 / R2 • 6-zone Roof/Floor map</div>
+</div>
+<div class="chartread"><span>R1: <b id="tvR30">50</b></span><span>R2: <b id="tvR800">50</b></span><span id="tvRSIState">PEAKED</span></div>
+</div>
+
+<div class="card">
+<h3>TradingView Chart 2 — OSMA MAP</h3>
+<div class="muted" id="tvPair2">EURUSD • 15MIN</div>
+<div class="tvchart osma" id="osmaChart">
+  <div class="tvgrid"></div>
+  <div class="zero"></div>
+  <div class="bars" id="osmaBars"></div>
+  <div class="chartlabel">O12/26/9 + O36/78/27 • propulsion map</div>
+</div>
+<div class="chartread"><span>O12: <b id="tvO12">PEAKED</b></span><span>O36: <b id="tvO36">PEAKED</b></span><span>Propeller: <b id="tvProp">15MIN</b></span><span id="tvDouble">DOUBLE-EDGE</span></div>
+</div>
+
+<div class="tmfx-internal-below-map"><div class="card">
+<h3>Trading Map</h3>
+<table><thead><tr><th>RULE</th><th>INTERPRETATION</th></tr></thead><tbody>
+<tr><td>SELL CONFIRMATION</td><td>RSI 30 is <b>PEAKED</b> while RSI 30 is below RSI 800.</td></tr>
+<tr><td>BUY CONFIRMATION</td><td>RSI 30 is <b>TROUGHED</b> while RSI 30 is above RSI 800.</td></tr>
+<tr><td>ROOF</td><td>Buying is eventually stopped by the roof; use configured levels to map the high-side opportunity.</td></tr>
+<tr><td>FLOOR</td><td>Selling is eventually stopped by the floor; use configured levels to map the low-side opportunity.</td></tr>
+<tr><td>DOUBLE EDGE</td><td>O12 and O36 start together: dual propulsion, stronger momentum.</td></tr>
+<tr><td>PROPELLER</td><td>Higher-timeframe O12 produces the magnified O36 on the lower timeframe.</td></tr>
+</tbody></table>
+</div>
+<div class="card">
+<h3>External Data Adapter</h3>
+<div class="grid">
+<div class="field"><label>DATA SOURCE</label><select id="dataSource"><option value="manual">TMFX MANUAL VALUES</option><option value="external">EXTERNAL API</option></select></div>
+<div class="field"><label>STATUS</label><input id="apiStatus" value="Manual / offline" readonly></div>
+</div>
+<p class="note">The external adapter is optional. TMFX remains functional from the configured values when the external source is unavailable.</p>
+</div>
+
+<div class="card note">
+<b>Core philosophy:</b> the configured Fibonacci/magic lines are the price map. They are treated as existing R/S levels; this interface does not recalculate them. The purpose of the signal layer is to synchronize currency selection, RSI 30/800 confirmation, Roof/Floor, OSMA propulsion and the mapped H/L.
+</div>
+</div>
+
+</div>
+<script>
+
+const TMFX_CONFIG={
+  // Leave empty for offline/manual mode. On Vercel set an external provider URL
+  // through the API route/environment variable rather than exposing secrets here.
+  liveDataEnabled:false,
+  apiRoute:"/api/market",
+  timeoutMs:4500
+};
+async function tryLiveData(pairName){
+  if(!TMFX_CONFIG.liveDataEnabled) return null;
+  const ctl=new AbortController(); const t=setTimeout(()=>ctl.abort(),TMFX_CONFIG.timeoutMs);
+  try{
+    const r=await fetch(TMFX_CONFIG.apiRoute+"?pair="+encodeURIComponent(pairName),{signal:ctl.signal});
+    if(!r.ok) throw new Error("API "+r.status);
+    const d=await r.json();
+    if(typeof d.high!=="number" || typeof d.low!=="number") throw new Error("Invalid data");
+    return [d.high,d.low];
+  }catch(e){ return null; } finally{ clearTimeout(t); }
+}
+
+const DATA={
+"XAUUSD":[5139.357538,3766],"XAGUSD":[90.663076,51.556],"BTCUSD":[95456.19046,53166.66431],"ETHUSD":[3194.215076,1370.16],"SOLUSD":[125.33102,67.295102],
+"EURUSD":[1.183243,1.127154],"GBPUSD":[1.384907,1.308057],"AUDUSD":[0.731359,0.680259],"NZDUSD":[0.610197,0.557188],
+"USDJPY":[166.648653,153.713979],"USDCAD":[1.441841,1.344911],"USDCHF":[0.833316,0.7682],
+"EURJPY":[189.164081,178.383265],"GBPJPY":[222.684285,208.156428],"EURGBP":[0.87475,0.841801],
+"EURAUD":[1.675834,1.5987],"GBPAUD":[1.955024,1.84362],"EURCAD":[1.633766,1.585561],"GBPCAD":[1.91776,1.818054],
+"AUDCAD":[1.004909,0.943751],"AUDJPY":[116.386673,108.497897],"NZDJPY":[96.457673,89.967183],"CADJPY":[118.168734,109.886285],
+"CHFJPY":[207.017244,190.95622],"EURCHF":[0.951016,0.905549],"GBPCHF":[1.11608,1.040191],
+"EURNZD":[2.043837,1.934459],"GBPNZD":[2.380494,2.225971],"AUDNZD":[1.2376,1.184971],"NZDCAD":[0.837447,0.790015],
+"EURSGD":[1.499977,1.463633],"USDCNH":[6.81912,6.69754],"NZDCHF":[0.488324,0.4522],"USDZAR":[17.275785,15.663],
+"USDSGD":[1.308188,1.259328]
+};
+const pair=document.getElementById("pair"), sug=document.getElementById("suggestions");
+function selectPair(p){pair.value=p;sug.style.display="none";render()}
+function renderSuggest(){
+ const q=pair.value.trim().toUpperCase(); const a=Object.keys(DATA).filter(x=>x.includes(q)).slice(0,12);
+ sug.innerHTML=a.map(x=>`<div onclick="selectPair('${x}')">${x}</div>`).join(""); sug.style.display=a.length?"block":"none";
+}
+async function render(){
+ const p=pair.value.trim().toUpperCase(); let d=DATA[p]; const live=await tryLiveData(p); if(live) d=live;
+ const r30=+document.getElementById("r30").value,r800=+document.getElementById("r800").value;
+ const rs=document.getElementById("rstate").value, rf=document.getElementById("rf").value;
+ const o12=document.getElementById("o12").value,o36=document.getElementById("o36").value;
+ const dbl=document.getElementById("double").value;
+ const s=document.getElementById("signal");
+ if(!d){s.textContent="SELECT A CURRENCY";s.className="signal wait";return}
+ hi.textContent=d[0];lo.textContent=d[1];
+ const sell=rs==="PEAKED"&&r30<r800, buy=rs==="TROUGHED"&&r30>r800;
+ if(sell){s.textContent="SELLING TREND CONFIRMED";s.className="signal sell"}
+ else if(buy){s.textContent="BUYING TREND CONFIRMED";s.className="signal buy"}
+ else if(rf==="ROOF"){s.textContent="ROOF OPPORTUNITY — WATCH SELL";s.className="signal wait"}
+ else if(rf==="FLOOR"){s.textContent="FLOOR OPPORTUNITY — WATCH BUY";s.className="signal wait"}
+ else{s.textContent="WAIT — CONDITIONS INCOMPLETE";s.className="signal wait"}
+ mom.textContent=dbl==="YES"?"DOUBLE-EDGE":(o12+" / "+o36);
+ map.textContent=rf==="ROOF"?d[0]:rf==="FLOOR"?d[1]:"USE CONFIGURED LEVELS";
+ explain.textContent=sell?"RSI 30 is PEAKED and below R2: selling trend is confirmed.":buy?"RSI 30 is TROUGHED and above R2: buying trend is confirmed.":rf==="ROOF"?"Roof condition: map the high-side opportunity with the configured Fibonacci/magic levels.":rf==="FLOOR"?"Floor condition: map the low-side opportunity with the configured Fibonacci/magic levels.":"Wait for the required peak/trough confirmation.";
+document.getElementById("l2Status").textContent="L2 = "+p;
+const opp = document.getElementById("opportunity");
+opp.textContent = sell ? "OPPORTUNITY 1: CONFIRMED SELL" :
+  buy ? "OPPORTUNITY 2: CONFIRMED BUY" :
+  rf==="ROOF" ? "OPPORTUNITY 3: ROOF / EXTREME HIGH" :
+  rf==="FLOOR" ? "OPPORTUNITY 4: FLOOR / EXTREME LOW" : "OPPORTUNITY: WAIT";
+document.getElementById("tvPair1").textContent=p+" • "+document.getElementById("analysis").value;
+document.getElementById("tvPair2").textContent=p+" • "+document.getElementById("execution").value;
+document.getElementById("tvR30").textContent=r30; document.getElementById("tvR800").textContent=r800;
+document.getElementById("tvR30").parentElement; document.getElementById("tvRSIState").textContent=rs;
+document.getElementById("tvO12").textContent=o12; document.getElementById("tvO36").textContent=o36;
+document.getElementById("tvProp").textContent=document.getElementById("prop").value;
+document.getElementById("tvDouble").textContent=dbl==="YES"?"DOUBLE-EDGE":"SINGLE PROPULSION";
+document.getElementById("line30").style.top=(100-Math.max(0,Math.min(100,r30)))+"%";
+document.getElementById("line800").style.top=(100-Math.max(0,Math.min(100,r800)))+"%";
+const bars=document.getElementById("osmaBars"); bars.innerHTML="";
+let seed=(p.split("").reduce((a,c)=>a+c.charCodeAt(0),0)%17)+3;
+for(let i=0;i<32;i++){let v=Math.sin((i+seed)*.75)*(i%7+1);let b=document.createElement("div");b.className="bar"+(v<0?" neg":"");b.style.height=(8+Math.abs(v)*5)+"%";bars.appendChild(b)}
+
+}
+pair.addEventListener("input",renderSuggest);pair.addEventListener("change",render);
+document.querySelectorAll("input,select").forEach(x=>x.addEventListener("input",render));
+document.getElementById("dataSource").addEventListener("change",e=>{
+  TMFX_CONFIG.liveDataEnabled=e.target.value==="external";
+  document.getElementById("apiStatus").value=TMFX_CONFIG.liveDataEnabled?"External adapter enabled":"Manual / offline";
+  render();
+});
+document.addEventListener("click",e=>{if(!e.target.closest(".currency"))sug.style.display="none"});
+selectPair("EURUSD");
+</script>
+
+<script id="tmfx-entry-script">
+(function(){
+  const gate=document.getElementById("tmfxEntryGate");
+  const user=document.getElementById("tmfxUserId");
+  const pass=document.getElementById("tmfxPassword");
+  const btn=document.getElementById("tmfxEnterBtn");
+  const err=document.getElementById("tmfxEntryError");
+
+  const pairs = new Set(Object.keys(DATA || {}).map(x=>x.toUpperCase()));
+  const timeframes = new Set(["1MIN","5MIN","15MIN","30MIN","1HR"]);
+
+  function normalizeTimeframe(v){
+    v=String(v||"").trim().toUpperCase().replace(/\s+/g,"");
+    const map={"1M":"1MIN","1MIN":"1MIN","1MINUTE":"1MIN",
+               "5M":"5MIN","5MIN":"5MIN","5MINUTE":"5MIN",
+               "15M":"15MIN","15MIN":"15MIN","15MINUTE":"15MIN",
+               "30M":"30MIN","30MIN":"30MIN","30MINUTE":"30MIN",
+               "1H":"1HR","1HR":"1HR","60M":"1HR","60MIN":"1HR","60MINUTE":"1HR"};
+    return map[v] || v;
+  }
+
+  async function enter(){
+    const pair=String(user.value||"").trim().toUpperCase();
+    const tf=normalizeTimeframe(pass.value);
+
+    if(!pairs.has(pair)){
+      err.textContent="Enter a valid TMFX currency pair.";
+      return;
+    }
+    if(!timeframes.has(tf)){
+      err.textContent="Enter a valid timeframe: 1min, 5min, 15min, 30min or 1hr.";
+      return;
+    }
+
+    // The two surface inputs become the engine's internal state.
+    const currencyInput=document.getElementById("pair");
+    if(currencyInput) currencyInput.value=pair;
+
+    const tfInput=document.getElementById("tf");
+    if(tfInput) tfInput.value=tf;
+
+    // If the page uses a separate analysis/timeframe control, synchronize it too.
+    ["timeframe","analysis","period"].forEach(id=>{
+      const el=document.getElementById(id);
+      if(el && ("SELECT"===el.tagName || "INPUT"===el.tagName)) el.value=tf;
+    });
+
+    // L2 remains internal; the selected currency is its value.
+    window.TMFX_STATE={currency:pair,L2:pair,timeframe:tf};
+
+    gate.style.display="none";
+    document.documentElement.style.overflow="";
+    if(typeof render==="function") await render();
+  }
+
+  btn.addEventListener("click",enter);
+  pass.addEventListener("keydown",e=>{if(e.key==="Enter") enter();});
+  user.addEventListener("keydown",e=>{if(e.key==="Enter") pass.focus();});
+})();
+</script>
+
+</body>
+</html>
